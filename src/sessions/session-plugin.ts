@@ -95,3 +95,24 @@ export function requireSignedIn(request: FastifyRequest): { sessionId: string; u
   }
   return { sessionId: session.id, userId: session.userId };
 }
+
+// Sensitive changes need a sign-in this recent, so a session that was stolen
+// (or left open) cannot quietly add or remove passkeys days later.
+const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+
+/** Like requireSignedIn, but also requires that the user signed in within the last few minutes. */
+export function requireRecentSignIn(request: FastifyRequest): {
+  sessionId: string;
+  userId: string;
+} {
+  const signedIn = requireSignedIn(request);
+  const signedInAt = request.session?.createdAt.getTime() ?? 0;
+  if (Date.now() - signedInAt > RECENT_SIGN_IN_MS) {
+    throw new AppError(
+      403,
+      'REAUTH_REQUIRED',
+      'For your security, confirm it is you with a passkey before making this change.',
+    );
+  }
+  return signedIn;
+}

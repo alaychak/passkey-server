@@ -1,6 +1,6 @@
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
 import type { Database } from '../db/database.ts';
-import { type Passkey, passkeys } from '../db/schema.ts';
+import { type Passkey, passkeys, sessions } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
 
 export type PasskeyService = ReturnType<typeof createPasskeyService>;
@@ -49,8 +49,12 @@ export function createPasskeyService(db: Database) {
      * Deletes a passkey unless it is the account's last one, since a passkey is
      * the only way back in. The count is part of the DELETE itself, so two
      * concurrent deletions cannot remove the final two passkeys together.
+     *
+     * Removing a passkey also signs the account out everywhere except the
+     * current session. Someone who added a passkey from a stolen session would
+     * otherwise keep that session after the owner removed their passkey.
      */
-    async remove(userId: string, passkeyId: string): Promise<void> {
+    async remove(userId: string, passkeyId: string, currentSessionId: string): Promise<void> {
       const passkeyCount = db
         .select({ total: count() })
         .from(passkeys)
@@ -60,6 +64,9 @@ export function createPasskeyService(db: Database) {
         .where(and(ownedBy(userId, passkeyId), sql`(${passkeyCount}) > 1`))
         .returning({ id: passkeys.id });
       if (deleted.length > 0) {
+        await db
+          .delete(sessions)
+          .where(and(eq(sessions.userId, userId), ne(sessions.id, currentSessionId)));
         return;
       }
 

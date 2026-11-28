@@ -48,7 +48,10 @@ export const sessions = sqliteTable(
     createdAt: createdAt(),
     expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
   },
-  (table) => [index('sessions_expires_at_idx').on(table.expiresAt)],
+  (table) => [
+    index('sessions_expires_at_idx').on(table.expiresAt),
+    index('sessions_user_id_idx').on(table.userId),
+  ],
 );
 
 export const challengePurposes = ['registration', 'authentication'] as const;
