@@ -43,8 +43,8 @@ export function createSessionManager(store: SessionStore, options: { secureCooki
   return {
     cookieName,
 
-    register(app: FastifyInstance): void {
-      app.register(cookie);
+    async register(app: FastifyInstance): Promise<void> {
+      await app.register(cookie);
       app.decorateRequest('session', null);
       app.addHook('onRequest', async (request) => {
         const token = request.cookies[cookieName];

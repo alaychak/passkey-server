@@ -44,6 +44,11 @@ function isFastifyError(error: unknown): error is FastifyError {
 export function registerErrorHandling(app: FastifyInstance): void {
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof AppError) {
+      // The client only sees the plain message; keep the underlying reason
+      // (for example why WebAuthn verification failed) in the server log.
+      if (error.cause !== undefined) {
+        request.log.info({ code: error.code, err: error.cause }, 'Request rejected');
+      }
       return reply
         .status(error.statusCode)
         .send({ error: { code: error.code, message: error.message } } satisfies ErrorBody);

@@ -2,10 +2,14 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { Config } from './config.ts';
 import type { Database } from './db/database.ts';
 import { registerErrorHandling } from './errors.ts';
+import { registerRegistrationRoutes } from './registration/registration-routes.ts';
+import { createRegistrationService } from './registration/registration-service.ts';
+import { registerRateLimit } from './security/rate-limit.ts';
 import { registerSameOriginCheck } from './security/same-origin.ts';
 import { createSessionManager } from './sessions/session-plugin.ts';
 import { registerSessionRoutes } from './sessions/session-routes.ts';
 import { createSessionStore } from './sessions/session-store.ts';
+import { createChallengeStore } from './webauthn/challenge-store.ts';
 
 export type AppOptions = {
   config: Config;
@@ -20,13 +24,25 @@ export async function buildApp({ config, db }: AppOptions): Promise<FastifyInsta
 
   const sessionStore = createSessionStore(db, { signedInTtlMs: config.sessionTtlMs });
   const sessions = createSessionManager(sessionStore, { secureCookies: config.secureCookies });
+  const challenges = createChallengeStore(db, { ttlMs: config.challengeTtlMs });
+  const registration = createRegistrationService({
+    db,
+    challenges,
+    relyingParty: config.relyingParty,
+  });
 
   registerErrorHandling(app);
   registerSameOriginCheck(app, config.relyingParty.expectedOrigins);
-  sessions.register(app);
+  await sessions.register(app);
+  await registerRateLimit(app);
 
   app.get('/api/health', async () => ({ status: 'ok' }));
   registerSessionRoutes(app, { db, sessions });
+  registerRegistrationRoutes(app, {
+    registration,
+    sessions,
+    rateLimitPerMinute: config.authRateLimitPerMinute,
+  });
 
   await app.ready();
   return app;
