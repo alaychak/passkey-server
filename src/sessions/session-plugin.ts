@@ -1,0 +1,97 @@
+import cookie from '@fastify/cookie';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Session } from '../db/schema.ts';
+import { AppError } from '../errors.ts';
+import type { SessionStore } from './session-store.ts';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    session: Session | null;
+  }
+}
+
+export type SessionManager = ReturnType<typeof createSessionManager>;
+
+/**
+ * Cookie-backed server-side sessions. The cookie holds only a random token; the
+ * session row (and anything bound to it, such as challenges) stays on the server.
+ */
+export function createSessionManager(store: SessionStore, options: { secureCookies: boolean }) {
+  // The __Host- prefix makes the browser refuse the cookie unless it is Secure,
+  // host-only and scoped to "/", which rules out subdomain cookie injection.
+  const cookieName = options.secureCookies ? '__Host-sid' : 'sid';
+
+  function setCookie(reply: FastifyReply, token: string, session: Session): void {
+    reply.setCookie(cookieName, token, {
+      path: '/',
+      httpOnly: true,
+      secure: options.secureCookies,
+      sameSite: 'lax',
+      expires: session.expiresAt,
+    });
+  }
+
+  function clearCookie(reply: FastifyReply): void {
+    reply.clearCookie(cookieName, {
+      path: '/',
+      httpOnly: true,
+      secure: options.secureCookies,
+      sameSite: 'lax',
+    });
+  }
+
+  return {
+    cookieName,
+
+    register(app: FastifyInstance): void {
+      app.register(cookie);
+      app.decorateRequest('session', null);
+      app.addHook('onRequest', async (request) => {
+        const token = request.cookies[cookieName];
+        request.session = token ? ((await store.find(token)) ?? null) : null;
+      });
+    },
+
+    /** Returns the current session, starting an anonymous one if there is none. */
+    async ensure(request: FastifyRequest, reply: FastifyReply): Promise<Session> {
+      if (request.session) {
+        return request.session;
+      }
+      const { token, session } = await store.create(null);
+      setCookie(reply, token, session);
+      request.session = session;
+      return session;
+    },
+
+    /**
+     * Replaces the current session with a signed-in one. Issuing a new token on
+     * sign-in prevents session fixation, and deleting the old row also discards
+     * any challenges that were bound to it.
+     */
+    async signIn(request: FastifyRequest, reply: FastifyReply, userId: string): Promise<Session> {
+      if (request.session) {
+        await store.delete(request.session.id);
+      }
+      const { token, session } = await store.create(userId);
+      setCookie(reply, token, session);
+      request.session = session;
+      return session;
+    },
+
+    async signOut(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+      if (request.session) {
+        await store.delete(request.session.id);
+        request.session = null;
+      }
+      clearCookie(reply);
+    },
+  };
+}
+
+export function requireUserId(request: FastifyRequest): string {
+  const userId = request.session?.userId;
+  if (!userId) {
+    throw new AppError(401, 'NOT_SIGNED_IN', 'Sign in to continue.');
+  }
+  return userId;
+}
