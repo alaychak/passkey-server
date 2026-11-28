@@ -101,8 +101,10 @@ export function createAuthenticationService(deps: {
       }
       const { user } = passkey;
 
+      // Without a username nothing identified the account up front, so the
+      // authenticator must say whose passkey this is (WebAuthn section 7.2).
       const userHandle = response.response.userHandle;
-      if (userHandle !== undefined && userHandle !== user.webauthnUserId) {
+      if (userHandle === undefined ? stored.userId === null : userHandle !== user.webauthnUserId) {
         throw authenticationFailed();
       }
       // A username sign-in must be answered by one of that account's passkeys.

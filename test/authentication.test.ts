@@ -45,13 +45,26 @@ async function startSignIn(client: ReturnType<typeof createClient>, username?: s
   return response.json<{ challenge: string; allowCredentials?: { id: string }[] }>();
 }
 
-function answerWith(
+/**
+ * Answers the pending challenge with a passkey. Like a browser using a
+ * discoverable passkey, it reports the owner's user handle unless told
+ * otherwise; pass null to leave the user handle out.
+ */
+async function answerWith(
   client: ReturnType<typeof createClient>,
   credentialId: string,
-  userHandle?: string,
+  userHandle?: string | null,
 ) {
+  let handle = userHandle ?? undefined;
+  if (userHandle === undefined) {
+    const passkey = await testApp.db.query.passkeys.findFirst({
+      where: eq(passkeys.id, credentialId),
+      with: { user: true },
+    });
+    handle = passkey?.user.webauthnUserId;
+  }
   return client.post('/api/authentication/verify', {
-    response: fakeAuthenticationResponse(credentialId, userHandle),
+    response: fakeAuthenticationResponse(credentialId, handle),
   });
 }
 
@@ -87,16 +100,15 @@ describe('sign-in without a username', () => {
     expect((await laptop.get('/api/session')).json().user.username).toBe('bob');
   });
 
-  test('accepts an assertion without a user handle', async () => {
+  test('requires a user handle, since nothing else identified the account', async () => {
     const client = createClient(testApp.app);
     await startSignIn(client);
 
-    vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce(
-      verifiedAuthentication({ credentialId: 'cred-ada' }),
-    );
-    const verify = await answerWith(client, 'cred-ada');
+    const verify = await answerWith(client, 'cred-ada', null);
 
-    expect(verify.json().user.username).toBe('ada');
+    expect(verify.statusCode).toBe(401);
+    expect(verify.json().error.code).toBe('AUTHENTICATION_FAILED');
+    expect(verifyAuthenticationResponse).not.toHaveBeenCalled();
   });
 
   test('rejects a user handle that does not match the passkey owner', async () => {
@@ -123,6 +135,19 @@ describe('sign-in without a username', () => {
 });
 
 describe('sign-in with a username', () => {
+  test('accepts an assertion without a user handle', async () => {
+    const client = createClient(testApp.app);
+    await startSignIn(client, 'ada');
+
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce(
+      verifiedAuthentication({ credentialId: 'cred-ada' }),
+    );
+    const verify = await answerWith(client, 'cred-ada', null);
+
+    expect(verify.statusCode).toBe(200);
+    expect(verify.json().user.username).toBe('ada');
+  });
+
   test("limits the prompt to that account's passkeys", async () => {
     const client = createClient(testApp.app);
 
