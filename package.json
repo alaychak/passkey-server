@@ -12,18 +12,24 @@
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "build": "tsc -p tsconfig.build.json",
-    "start": "node --env-file-if-exists=.env dist/server/server.js",
+    "start": "node --env-file-if-exists=.env dist/server.js",
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "fastify": "^5.12.8"
+    "@fastify/cookie": "^11.1.5",
+    "@libsql/client": "^0.18.0",
+    "@simplewebauthn/server": "^14.1.0",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@types/node": "^24.19.4",
+    "drizzle-kit": "^0.31.11",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
