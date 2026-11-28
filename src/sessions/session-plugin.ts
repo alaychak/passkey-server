@@ -88,10 +88,10 @@ export function createSessionManager(store: SessionStore, options: { secureCooki
   };
 }
 
-export function requireUserId(request: FastifyRequest): string {
-  const userId = request.session?.userId;
-  if (!userId) {
+export function requireSignedIn(request: FastifyRequest): { sessionId: string; userId: string } {
+  const session = request.session;
+  if (!session?.userId) {
     throw new AppError(401, 'NOT_SIGNED_IN', 'Sign in to continue.');
   }
-  return userId;
+  return { sessionId: session.id, userId: session.userId };
 }

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Database } from '../db/database.ts';
 import { type User, users } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
-import { requireUserId, type SessionManager } from './session-plugin.ts';
+import { requireSignedIn, type SessionManager } from './session-plugin.ts';
 
 export type PublicUser = Pick<User, 'id' | 'username' | 'displayName'>;
 
@@ -18,7 +18,7 @@ export function registerSessionRoutes(
   const { db, sessions } = deps;
 
   app.get('/api/session', async (request) => {
-    const userId = requireUserId(request);
+    const { userId } = requireSignedIn(request);
     const user = await db.query.users.findFirst({ where: eq(users.id, userId) });
     if (!user) {
       throw new AppError(401, 'NOT_SIGNED_IN', 'Sign in to continue.');

@@ -4,6 +4,8 @@ import { createAuthenticationService } from './authentication/authentication-ser
 import type { Config } from './config.ts';
 import type { Database } from './db/database.ts';
 import { registerErrorHandling } from './errors.ts';
+import { registerPasskeyRoutes } from './passkeys/passkey-routes.ts';
+import { createPasskeyService } from './passkeys/passkey-service.ts';
 import { registerRegistrationRoutes } from './registration/registration-routes.ts';
 import { createRegistrationService } from './registration/registration-service.ts';
 import { registerRateLimit } from './security/rate-limit.ts';
@@ -53,6 +55,11 @@ export async function buildApp({ config, db }: AppOptions): Promise<FastifyInsta
   registerAuthenticationRoutes(app, {
     authentication,
     sessions,
+    rateLimitPerMinute: config.authRateLimitPerMinute,
+  });
+  registerPasskeyRoutes(app, {
+    passkeys: createPasskeyService(db),
+    registration,
     rateLimitPerMinute: config.authRateLimitPerMinute,
   });
 
