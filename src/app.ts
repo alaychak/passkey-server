@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerAuthenticationRoutes } from './authentication/authentication-routes.ts';
 import { createAuthenticationService } from './authentication/authentication-service.ts';
@@ -8,6 +10,7 @@ import { registerPasskeyRoutes } from './passkeys/passkey-routes.ts';
 import { createPasskeyService } from './passkeys/passkey-service.ts';
 import { registerRegistrationRoutes } from './registration/registration-routes.ts';
 import { createRegistrationService } from './registration/registration-service.ts';
+import { registerSecurityHeaders } from './security/headers.ts';
 import { registerRateLimit } from './security/rate-limit.ts';
 import { registerSameOriginCheck } from './security/same-origin.ts';
 import { createSessionManager } from './sessions/session-plugin.ts';
@@ -18,9 +21,11 @@ import { createChallengeStore } from './webauthn/challenge-store.ts';
 export type AppOptions = {
   config: Config;
   db: Database;
+  /** Folder with the built web client. Skipped when it does not exist, as in tests. */
+  publicDir?: string;
 };
 
-export async function buildApp({ config, db }: AppOptions): Promise<FastifyInstance> {
+export async function buildApp({ config, db, publicDir }: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.logLevel },
     trustProxy: config.trustProxy,
@@ -41,6 +46,8 @@ export async function buildApp({ config, db }: AppOptions): Promise<FastifyInsta
   });
 
   registerErrorHandling(app);
+  // The secure-cookie setting already means the site is served over HTTPS.
+  await registerSecurityHeaders(app, { https: config.secureCookies });
   registerSameOriginCheck(app, config.relyingParty.expectedOrigins);
   await sessions.register(app);
   await registerRateLimit(app);
@@ -62,6 +69,13 @@ export async function buildApp({ config, db }: AppOptions): Promise<FastifyInsta
     registration,
     rateLimitPerMinute: config.authRateLimitPerMinute,
   });
+
+  if (publicDir && existsSync(publicDir)) {
+    // redirect: true sends /register to /register/ so each page's index.html is served.
+    await app.register(fastifyStatic, { root: publicDir, redirect: true });
+  } else {
+    app.log.warn('Web client not built; run "pnpm build" to serve the pages.');
+  }
 
   await app.ready();
   return app;
