@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { buildApp } from './app.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { openDatabase } from './db/database.ts';
@@ -17,7 +18,9 @@ try {
 }
 
 const { db, close } = await openDatabase(config.databaseUrl);
-const app = await buildApp({ config, db });
+// Resolves to <project>/dist/public from both src/ and dist/.
+const publicDir = resolve(import.meta.dirname, '../dist/public');
+const app = await buildApp({ config, db, publicDir });
 
 // Expired rows are already ignored on read; pruning only keeps the table small.
 const sessionStore = createSessionStore(db, { signedInTtlMs: config.sessionTtlMs });

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Create an account · Passkey Server</title>
+    <script type="module" src="../src/register.ts"></script>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Create an account</h1>
+      <p class="lead">There is no password. Your device creates a passkey instead.</p>
+
+      <form id="register-form">
+        <label for="username">Username</label>
+        <input
+          id="username"
+          name="username"
+          type="text"
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+          required
+          minlength="3"
+          maxlength="32"
+          pattern="[A-Za-z0-9._\-]{3,32}"
+          aria-describedby="username-hint username-error"
+        />
+        <p id="username-hint" class="hint">3–32 letters, numbers, dots, dashes or underscores.</p>
+        <p id="username-error" class="field-error" hidden></p>
+
+        <label for="display-name">Display name</label>
+        <input
+          id="display-name"
+          name="displayName"
+          type="text"
+          autocomplete="name"
+          required
+          maxlength="64"
+          aria-describedby="display-name-hint"
+        />
+        <p id="display-name-hint" class="hint">Shown in your passkey manager next to the username.</p>
+
+        <button id="register-button" type="submit">Create account with a passkey</button>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+
+      <p class="switch">Already have an account? <a href="/">Sign in</a></p>
+    </main>
+  </body>
+</html>
