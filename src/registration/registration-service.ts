@@ -11,13 +11,13 @@ import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import { eq } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Database } from '../db/database.ts';
+import { isUniqueViolation } from '../db/errors.ts';
 import { type Passkey, passkeys, type User, users } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
 import { type ChallengeStore, challengeNotFound } from '../webauthn/challenge-store.ts';
 
 export type RegistrationService = ReturnType<typeof createRegistrationService>;
 
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type RegistrationInfo = Extract<
   VerifiedRegistrationResponse,
   { verified: true }
@@ -25,6 +25,47 @@ type RegistrationInfo = Extract<
 
 function usernameTaken(): AppError {
   return new AppError(409, 'USERNAME_TAKEN', 'That username is taken. Choose another one.');
+}
+
+function passkeyAlreadyRegistered(): AppError {
+  return new AppError(
+    409,
+    'PASSKEY_ALREADY_REGISTERED',
+    'This passkey is already registered to an account.',
+  );
+}
+
+/**
+ * The checks before each insert give the usual answer. When two requests race
+ * past them, the unique constraints decide, and this turns the losing insert's
+ * constraint error into the same 409 instead of a 500.
+ */
+function toConflict(error: unknown): unknown {
+  if (isUniqueViolation(error, 'users.username')) {
+    return usernameTaken();
+  }
+  if (isUniqueViolation(error, 'passkeys.id')) {
+    return passkeyAlreadyRegistered();
+  }
+  return error;
+}
+
+const KNOWN_TRANSPORTS = new Set([
+  'ble',
+  'cable',
+  'hybrid',
+  'internal',
+  'nfc',
+  'smart-card',
+  'usb',
+]);
+
+/**
+ * Transports come from the browser unchecked, so only known values are kept,
+ * each once. That also bounds the list to the seven defined transports.
+ */
+export function sanitizeTransports(transports: string[] | undefined): string[] {
+  return [...new Set(transports ?? [])].filter((transport) => KNOWN_TRANSPORTS.has(transport));
 }
 
 function registrationFailed(cause?: unknown): AppError {
@@ -46,37 +87,18 @@ export function defaultPasskeyName(deviceType: CredentialDeviceType, transports:
   return 'Device passkey';
 }
 
-async function insertPasskey(tx: Transaction, userId: string, info: RegistrationInfo) {
-  const duplicate = await tx.query.passkeys.findFirst({
-    where: eq(passkeys.id, info.credential.id),
-    columns: { id: true },
-  });
-  if (duplicate) {
-    throw new AppError(
-      409,
-      'PASSKEY_ALREADY_REGISTERED',
-      'This passkey is already registered to an account.',
-    );
-  }
-
-  const transports = info.credential.transports ?? [];
-  const [passkey] = await tx
-    .insert(passkeys)
-    .values({
-      id: info.credential.id,
-      userId,
-      name: defaultPasskeyName(info.credentialDeviceType, transports),
-      publicKey: isoBase64URL.fromBuffer(info.credential.publicKey),
-      counter: info.credential.counter,
-      deviceType: info.credentialDeviceType,
-      backedUp: info.credentialBackedUp,
-      transports,
-    })
-    .returning();
-  if (!passkey) {
-    throw new Error('Passkey insert returned no row');
-  }
-  return passkey;
+function newPasskeyValues(userId: string, info: RegistrationInfo) {
+  const transports = sanitizeTransports(info.credential.transports);
+  return {
+    id: info.credential.id,
+    userId,
+    name: defaultPasskeyName(info.credentialDeviceType, transports),
+    publicKey: isoBase64URL.fromBuffer(info.credential.publicKey),
+    counter: info.credential.counter,
+    deviceType: info.credentialDeviceType,
+    backedUp: info.credentialBackedUp,
+    transports,
+  };
 }
 
 export function createRegistrationService(deps: {
@@ -103,6 +125,16 @@ export function createRegistrationService(deps: {
       },
       ...options,
     });
+  }
+
+  async function assertNewPasskey(credentialId: string): Promise<void> {
+    const duplicate = await db.query.passkeys.findFirst({
+      where: eq(passkeys.id, credentialId),
+      columns: { id: true },
+    });
+    if (duplicate) {
+      throw passkeyAlreadyRegistered();
+    }
   }
 
   async function verify(expectedChallenge: string, response: RegistrationResponseJSON) {
@@ -166,26 +198,33 @@ export function createRegistrationService(deps: {
       }
       const info = await verify(stored.challenge, response);
 
-      // A write transaction serializes these checks with the inserts, so two
-      // people racing for the same username cannot both succeed.
-      return db.transaction(async (tx) => {
-        const taken = await tx.query.users.findFirst({
-          where: eq(users.username, pendingAccount.username),
-          columns: { id: true },
-        });
-        if (taken) {
-          throw usernameTaken();
-        }
-        const [user] = await tx
-          .insert(users)
-          .values({ id: randomUUID(), ...pendingAccount })
-          .returning();
-        if (!user) {
-          throw new Error('User insert returned no row');
-        }
-        const passkey = await insertPasskey(tx, user.id, info);
-        return { user, passkey };
+      const taken = await db.query.users.findFirst({
+        where: eq(users.username, pendingAccount.username),
+        columns: { id: true },
       });
+      if (taken) {
+        throw usernameTaken();
+      }
+      await assertNewPasskey(info.credential.id);
+
+      // A batch runs as one transaction without yielding to other requests in
+      // between, so the account never exists without its passkey.
+      const userId = randomUUID();
+      const [[user], [passkey]] = await db
+        .batch([
+          db
+            .insert(users)
+            .values({ id: userId, ...pendingAccount })
+            .returning(),
+          db.insert(passkeys).values(newPasskeyValues(userId, info)).returning(),
+        ])
+        .catch((error: unknown) => {
+          throw toConflict(error);
+        });
+      if (!user || !passkey) {
+        throw new Error('Account insert returned no row');
+      }
+      return { user, passkey };
     },
 
     /** Starts adding another passkey to a signed-in account. */
@@ -228,7 +267,18 @@ export function createRegistrationService(deps: {
         throw challengeNotFound();
       }
       const info = await verify(stored.challenge, response);
-      return db.transaction((tx) => insertPasskey(tx, userId, info));
+      await assertNewPasskey(info.credential.id);
+      const [passkey] = await db
+        .insert(passkeys)
+        .values(newPasskeyValues(userId, info))
+        .returning()
+        .catch((error: unknown) => {
+          throw toConflict(error);
+        });
+      if (!passkey) {
+        throw new Error('Passkey insert returned no row');
+      }
+      return passkey;
     },
   };
 }
