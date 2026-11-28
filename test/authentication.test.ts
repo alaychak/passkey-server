@@ -251,18 +251,38 @@ describe('failed assertions', () => {
     expect((await client.get('/api/session')).statusCode).toBe(401);
   });
 
-  test('cannot reuse a challenge', async () => {
+  test('cannot reuse a challenge in the same session', async () => {
+    // The first attempt fails, so the session is not rotated and the replay
+    // reaches the same session the challenge was bound to.
+    const client = createClient(testApp.app);
+    await startSignIn(client);
+    vi.mocked(verifyAuthenticationResponse).mockRejectedValueOnce(new Error('bad signature'));
+    const first = await answerWith(client, 'cred-ada');
+    expect(first.statusCode).toBe(401);
+
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValue(
+      verifiedAuthentication({ credentialId: 'cred-ada' }),
+    );
+    const replay = await answerWith(client, 'cred-ada');
+
+    expect(replay.statusCode).toBe(400);
+    expect(replay.json().error.code).toBe('CHALLENGE_NOT_FOUND');
+    expect(verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
+  });
+
+  test('accepts only one of two simultaneous answers to a challenge', async () => {
     const client = createClient(testApp.app);
     await startSignIn(client);
     vi.mocked(verifyAuthenticationResponse).mockResolvedValue(
       verifiedAuthentication({ credentialId: 'cred-ada' }),
     );
-    await answerWith(client, 'cred-ada');
 
-    const replay = await answerWith(client, 'cred-ada');
+    const results = await Promise.all([
+      answerWith(client, 'cred-ada'),
+      answerWith(client, 'cred-ada'),
+    ]);
 
-    expect(replay.statusCode).toBe(400);
-    expect(replay.json().error.code).toBe('CHALLENGE_NOT_FOUND');
+    expect(results.map((result) => result.statusCode).sort()).toEqual([200, 400]);
     expect(verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
   });
 
