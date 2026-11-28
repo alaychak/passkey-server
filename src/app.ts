@@ -1,4 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { registerAuthenticationRoutes } from './authentication/authentication-routes.ts';
+import { createAuthenticationService } from './authentication/authentication-service.ts';
 import type { Config } from './config.ts';
 import type { Database } from './db/database.ts';
 import { registerErrorHandling } from './errors.ts';
@@ -30,6 +32,11 @@ export async function buildApp({ config, db }: AppOptions): Promise<FastifyInsta
     challenges,
     relyingParty: config.relyingParty,
   });
+  const authentication = createAuthenticationService({
+    db,
+    challenges,
+    relyingParty: config.relyingParty,
+  });
 
   registerErrorHandling(app);
   registerSameOriginCheck(app, config.relyingParty.expectedOrigins);
@@ -40,6 +47,11 @@ export async function buildApp({ config, db }: AppOptions): Promise<FastifyInsta
   registerSessionRoutes(app, { db, sessions });
   registerRegistrationRoutes(app, {
     registration,
+    sessions,
+    rateLimitPerMinute: config.authRateLimitPerMinute,
+  });
+  registerAuthenticationRoutes(app, {
+    authentication,
     sessions,
     rateLimitPerMinute: config.authRateLimitPerMinute,
   });
