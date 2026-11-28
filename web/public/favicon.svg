@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Passkey Server</title>
+  <circle cx="11" cy="16" r="7" fill="none" stroke="#1f6f5c" stroke-width="3" />
+  <path d="M18 16h11m-4 0v5m-4-5v3" fill="none" stroke="#1f6f5c" stroke-width="3" stroke-linecap="round" />
+</svg>

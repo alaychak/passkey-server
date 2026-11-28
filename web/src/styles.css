@@ -1,0 +1,231 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f2;
+  --surface: #ffffff;
+  --text: #1c1f1d;
+  --muted: #5a615c;
+  --border: #d5d9d4;
+  --accent: #1f6f5c;
+  --accent-text: #ffffff;
+  --danger: #b3261e;
+  --success: #1f6f3a;
+  --focus: #2f7dd1;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131615;
+    --surface: #1c201e;
+    --text: #e8ebe8;
+    --muted: #a3aba5;
+    --border: #343b37;
+    --accent: #5cc3a6;
+    --accent-text: #0d1f1a;
+    --danger: #f2a39d;
+    --success: #8fd6a4;
+    --focus: #7fb5f0;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: start center;
+  padding: 3rem 1rem;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.card {
+  width: 100%;
+  max-width: 26rem;
+  padding: 2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.card.wide {
+  max-width: 40rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.lead,
+.hint,
+.switch {
+  color: var(--muted);
+}
+
+.lead {
+  margin: 0 0 1.5rem;
+}
+
+.hint {
+  margin: 0.25rem 0 1rem;
+  font-size: 0.875rem;
+}
+
+label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.optional {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+input {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+  font-weight: 400;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+button {
+  padding: 0.6rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+button.secondary {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--border);
+}
+
+button.danger {
+  color: var(--danger);
+  background: transparent;
+  border-color: currentColor;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+:is(button, input, a):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+form > button[type="submit"] {
+  width: 100%;
+}
+
+a {
+  color: var(--accent);
+}
+
+.status {
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.status[data-kind="error"] {
+  color: var(--danger);
+  border-color: currentColor;
+}
+
+.status[data-kind="success"] {
+  color: var(--success);
+  border-color: currentColor;
+}
+
+.field-error {
+  margin: -0.5rem 0 1rem;
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+.switch {
+  margin: 1.5rem 0 0;
+  text-align: center;
+}
+
+.page-header {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.passkey-list {
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1rem;
+}
+
+.passkey {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.passkey dl {
+  margin: 0 0 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem 1rem;
+}
+
+.passkey dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.passkey dd {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.rename-form {
+  margin-top: 1rem;
+}
+
+.rename-form input {
+  margin: 0.25rem 0 0.75rem;
+}

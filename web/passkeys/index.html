@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Your passkeys · Passkey Server</title>
+    <script type="module" src="../src/passkeys.ts"></script>
+  </head>
+  <body>
+    <main class="card wide">
+      <header class="page-header">
+        <div>
+          <h1>Your passkeys</h1>
+          <p id="greeting" class="lead"></p>
+        </div>
+        <button id="sign-out" type="button" class="secondary">Sign out</button>
+      </header>
+
+      <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+
+      <ul id="passkey-list" class="passkey-list" aria-label="Passkeys"></ul>
+
+      <button id="add-passkey" type="button">Add a passkey</button>
+    </main>
+
+    <template id="passkey-template">
+      <li class="passkey">
+        <h2 data-field="name">Passkey</h2>
+        <dl>
+          <div><dt>Added</dt><dd data-field="created"></dd></div>
+          <div><dt>Last used</dt><dd data-field="last-used"></dd></div>
+          <div><dt>Storage</dt><dd data-field="storage"></dd></div>
+          <div><dt>Works over</dt><dd data-field="transports"></dd></div>
+        </dl>
+        <div class="actions">
+          <button type="button" class="secondary" data-field="rename">Rename</button>
+          <button type="button" class="danger" data-field="delete">Remove</button>
+        </div>
+        <p class="hint" data-field="only-note" hidden>
+          This is your only passkey, so it can't be removed. Add another one first.
+        </p>
+        <form class="rename-form" data-field="rename-form" hidden>
+          <label>
+            New name
+            <input data-field="name-input" type="text" required maxlength="64" />
+          </label>
+          <div class="actions">
+            <button type="submit">Save</button>
+            <button type="button" class="secondary" data-field="cancel">Cancel</button>
+          </div>
+        </form>
+      </li>
+    </template>
+  </body>
+</html>

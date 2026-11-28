@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Sign in · Passkey Server</title>
+    <script type="module" src="./src/sign-in.ts"></script>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Sign in</h1>
+      <p class="lead">Use the passkey saved on your device, phone or security key.</p>
+
+      <form id="sign-in-form" novalidate>
+        <label for="username">Username <span class="optional">(optional)</span></label>
+        <!-- "webauthn" lets the browser offer saved passkeys in the autofill menu. -->
+        <input
+          id="username"
+          name="username"
+          type="text"
+          autocomplete="username webauthn"
+          autocapitalize="none"
+          spellcheck="false"
+          aria-describedby="username-hint"
+        />
+        <p id="username-hint" class="hint">
+          Leave it empty to choose from the passkeys your browser knows about.
+        </p>
+        <button id="sign-in-button" type="submit">Sign in with a passkey</button>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+
+      <p class="switch">New here? <a href="/register/">Create an account</a></p>
+    </main>
+  </body>
+</html>
