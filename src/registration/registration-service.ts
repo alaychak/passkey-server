@@ -17,6 +17,12 @@ import { type ChallengeStore, challengeNotFound } from '../webauthn/challenge-st
 
 export type RegistrationService = ReturnType<typeof createRegistrationService>;
 
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+type RegistrationInfo = Extract<
+  VerifiedRegistrationResponse,
+  { verified: true }
+>['registrationInfo'];
+
 function usernameTaken(): AppError {
   return new AppError(409, 'USERNAME_TAKEN', 'That username is taken. Choose another one.');
 }
@@ -40,12 +46,64 @@ export function defaultPasskeyName(deviceType: CredentialDeviceType, transports:
   return 'Device passkey';
 }
 
+async function insertPasskey(tx: Transaction, userId: string, info: RegistrationInfo) {
+  const duplicate = await tx.query.passkeys.findFirst({
+    where: eq(passkeys.id, info.credential.id),
+    columns: { id: true },
+  });
+  if (duplicate) {
+    throw new AppError(
+      409,
+      'PASSKEY_ALREADY_REGISTERED',
+      'This passkey is already registered to an account.',
+    );
+  }
+
+  const transports = info.credential.transports ?? [];
+  const [passkey] = await tx
+    .insert(passkeys)
+    .values({
+      id: info.credential.id,
+      userId,
+      name: defaultPasskeyName(info.credentialDeviceType, transports),
+      publicKey: isoBase64URL.fromBuffer(info.credential.publicKey),
+      counter: info.credential.counter,
+      deviceType: info.credentialDeviceType,
+      backedUp: info.credentialBackedUp,
+      transports,
+    })
+    .returning();
+  if (!passkey) {
+    throw new Error('Passkey insert returned no row');
+  }
+  return passkey;
+}
+
 export function createRegistrationService(deps: {
   db: Database;
   challenges: ChallengeStore;
   relyingParty: Config['relyingParty'];
 }) {
   const { db, challenges, relyingParty } = deps;
+
+  async function createOptions(options: {
+    userName: string;
+    userDisplayName: string;
+    userID: Uint8Array<ArrayBuffer>;
+    excludeCredentials?: { id: string; transports: string[] }[];
+  }) {
+    return generateRegistrationOptions({
+      rpName: relyingParty.name,
+      rpID: relyingParty.id,
+      attestationType: 'none',
+      authenticatorSelection: {
+        // A discoverable credential is what makes sign-in without a username possible.
+        residentKey: 'required',
+        userVerification: 'required',
+      },
+      ...options,
+    });
+  }
 
   async function verify(expectedChallenge: string, response: RegistrationResponseJSON) {
     let verification: VerifiedRegistrationResponse;
@@ -80,26 +138,14 @@ export function createRegistrationService(deps: {
       }
 
       const webauthnUserId = randomBytes(32);
-      const options = await generateRegistrationOptions({
-        rpName: relyingParty.name,
-        rpID: relyingParty.id,
-        userID: webauthnUserId,
+      const options = await createOptions({
         userName: account.username,
         userDisplayName: account.displayName,
-        attestationType: 'none',
-        authenticatorSelection: {
-          // A discoverable credential is what makes sign-in without a username possible.
-          residentKey: 'required',
-          userVerification: 'required',
-        },
+        userID: webauthnUserId,
       });
-
       await challenges.save(sessionId, 'registration', {
         challenge: options.challenge,
-        pendingAccount: {
-          ...account,
-          webauthnUserId: isoBase64URL.fromBuffer(webauthnUserId),
-        },
+        pendingAccount: { ...account, webauthnUserId: isoBase64URL.fromBuffer(webauthnUserId) },
       });
       return options;
     },
@@ -118,9 +164,7 @@ export function createRegistrationService(deps: {
       if (!pendingAccount) {
         throw challengeNotFound();
       }
-
       const info = await verify(stored.challenge, response);
-      const transports = info.credential.transports ?? [];
 
       // A write transaction serializes these checks with the inserts, so two
       // people racing for the same username cannot both succeed.
@@ -132,18 +176,6 @@ export function createRegistrationService(deps: {
         if (taken) {
           throw usernameTaken();
         }
-        const duplicate = await tx.query.passkeys.findFirst({
-          where: eq(passkeys.id, info.credential.id),
-          columns: { id: true },
-        });
-        if (duplicate) {
-          throw new AppError(
-            409,
-            'PASSKEY_ALREADY_REGISTERED',
-            'This passkey is already registered to an account.',
-          );
-        }
-
         const [user] = await tx
           .insert(users)
           .values({ id: randomUUID(), ...pendingAccount })
@@ -151,24 +183,52 @@ export function createRegistrationService(deps: {
         if (!user) {
           throw new Error('User insert returned no row');
         }
-        const [passkey] = await tx
-          .insert(passkeys)
-          .values({
-            id: info.credential.id,
-            userId: user.id,
-            name: defaultPasskeyName(info.credentialDeviceType, transports),
-            publicKey: isoBase64URL.fromBuffer(info.credential.publicKey),
-            counter: info.credential.counter,
-            deviceType: info.credentialDeviceType,
-            backedUp: info.credentialBackedUp,
-            transports,
-          })
-          .returning();
-        if (!passkey) {
-          throw new Error('Passkey insert returned no row');
-        }
+        const passkey = await insertPasskey(tx, user.id, info);
         return { user, passkey };
       });
+    },
+
+    /** Starts adding another passkey to a signed-in account. */
+    async startPasskeyAddition(
+      sessionId: string,
+      userId: string,
+    ): Promise<PublicKeyCredentialCreationOptionsJSON> {
+      const user = await db.query.users.findFirst({
+        where: eq(users.id, userId),
+        with: { passkeys: { columns: { id: true, transports: true } } },
+      });
+      if (!user) {
+        throw new AppError(401, 'NOT_SIGNED_IN', 'Sign in to continue.');
+      }
+
+      const options = await createOptions({
+        userName: user.username,
+        userDisplayName: user.displayName,
+        // Every passkey on an account shares one user handle, which is what
+        // sign-in checks the assertion's user handle against.
+        userID: isoBase64URL.toBuffer(user.webauthnUserId),
+        // Stops an authenticator that already holds one of these passkeys
+        // from creating a second one for the same account.
+        excludeCredentials: user.passkeys.map(({ id, transports }) => ({ id, transports })),
+      });
+      await challenges.save(sessionId, 'registration', {
+        challenge: options.challenge,
+        userId: user.id,
+      });
+      return options;
+    },
+
+    async finishPasskeyAddition(
+      sessionId: string,
+      userId: string,
+      response: RegistrationResponseJSON,
+    ): Promise<Passkey> {
+      const stored = await challenges.consume(sessionId, 'registration');
+      if (stored.userId !== userId) {
+        throw challengeNotFound();
+      }
+      const info = await verify(stored.challenge, response);
+      return db.transaction((tx) => insertPasskey(tx, userId, info));
     },
   };
 }
