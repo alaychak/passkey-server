@@ -1,4 +1,5 @@
 import type { CredentialDeviceType } from '@simplewebauthn/server';
+import { relations } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 const createdAt = () =>
@@ -75,6 +76,14 @@ export const challenges = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.purpose] })],
 );
+
+export const usersRelations = relations(users, ({ many }) => ({
+  passkeys: many(passkeys),
+}));
+
+export const passkeysRelations = relations(passkeys, ({ one }) => ({
+  user: one(users, { fields: [passkeys.userId], references: [users.id] }),
+}));
 
 export type User = typeof users.$inferSelect;
 export type Passkey = typeof passkeys.$inferSelect;

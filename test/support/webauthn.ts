@@ -1,6 +1,8 @@
 import {
+  type AuthenticationResponseJSON,
   type CredentialDeviceType,
   type RegistrationResponseJSON,
+  type VerifiedAuthenticationResponse,
   type VerifiedRegistrationResponse,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server';
@@ -74,4 +76,42 @@ export async function registerAccount(
   });
   expect(verify.statusCode).toBe(201);
   return verify.json<{ user: { id: string; username: string; displayName: string } }>().user;
+}
+
+export function fakeAuthenticationResponse(
+  credentialId: string,
+  userHandle?: string,
+): AuthenticationResponseJSON {
+  return {
+    id: credentialId,
+    rawId: credentialId,
+    type: 'public-key',
+    response: {
+      clientDataJSON: 'fake-client-data',
+      authenticatorData: 'fake-authenticator-data',
+      signature: 'fake-signature',
+      ...(userHandle ? { userHandle } : {}),
+    },
+    clientExtensionResults: {},
+  };
+}
+
+export function verifiedAuthentication(result: {
+  credentialId: string;
+  newCounter?: number;
+  deviceType?: CredentialDeviceType;
+  backedUp?: boolean;
+}): VerifiedAuthenticationResponse {
+  return {
+    verified: true,
+    authenticationInfo: {
+      credentialID: result.credentialId,
+      newCounter: result.newCounter ?? 1,
+      userVerified: true,
+      credentialDeviceType: result.deviceType ?? 'multiDevice',
+      credentialBackedUp: result.backedUp ?? true,
+      origin: TEST_ORIGIN,
+      rpID: 'localhost',
+    },
+  };
 }
