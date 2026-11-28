@@ -49,17 +49,17 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 validated with Zod when the server starts. An invalid value stops startup with a list of every
 problem, rather than failing later during a sign-in.
 
-| Variable                     | Default                     | Purpose                                               |
-| ---------------------------- | --------------------------- | ----------------------------------------------------- |
-| `RP_ID`                      | `localhost`                 | Domain passkeys are bound to                          |
-| `RP_NAME`                    | `Passkey Server`            | Name shown in passkey prompts                         |
-| `EXPECTED_ORIGINS`           | `http://localhost:3000`     | Comma-separated origins allowed to run ceremonies     |
-| `DATABASE_URL`               | `file:data/passkeys.db`     | libSQL URL of the SQLite database                     |
-| `SESSION_TTL_HOURS`          | `168`                       | Lifetime of a signed-in session                       |
-| `CHALLENGE_TTL_SECONDS`      | `300`                       | How long a ceremony may take                          |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | `20`                        | Requests per IP per minute on each ceremony route     |
-| `TRUST_PROXY`                | `false`                     | Trust `X-Forwarded-*` (needed behind a reverse proxy) |
-| `HOST`, `PORT`, `LOG_LEVEL`  | `127.0.0.1`, `3000`, `info` | Where to listen and how much to log                   |
+| Variable                     | Default                     | Purpose                                            |
+| ---------------------------- | --------------------------- | -------------------------------------------------- |
+| `RP_ID`                      | `localhost`                 | Domain passkeys are bound to                       |
+| `RP_NAME`                    | `Passkey Server`            | Name shown in passkey prompts                      |
+| `EXPECTED_ORIGINS`           | `http://localhost:3000`     | Comma-separated origins allowed to run ceremonies  |
+| `DATABASE_URL`               | `file:data/passkeys.db`     | libSQL URL of the SQLite database                  |
+| `SESSION_TTL_HOURS`          | `168`                       | Lifetime of a signed-in session                    |
+| `CHALLENGE_TTL_SECONDS`      | `300`                       | How long a ceremony may take                       |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | `20`                        | Requests per IP per minute on each ceremony route  |
+| `TRUST_PROXY`                | `false`                     | Proxies in front of the server: a count or IP list |
+| `HOST`, `PORT`, `LOG_LEVEL`  | `127.0.0.1`, `3000`, `info` | Where to listen and how much to log                |
 
 ## Scripts
 
@@ -115,10 +115,10 @@ All endpoints take and return JSON. Errors always have the same shape:
 | `GET /api/session`                 | The signed-in user                                    |
 | `POST /api/session/sign-out`       | End the session                                       |
 | `GET /api/passkeys`                | List your passkeys                                    |
-| `POST /api/passkeys/options`       | Start adding another passkey                          |
+| `POST /api/passkeys/options`       | Start adding another passkey (recent sign-in)         |
 | `POST /api/passkeys`               | Finish adding it                                      |
 | `PATCH /api/passkeys/:id`          | Rename a passkey (`name`)                             |
-| `DELETE /api/passkeys/:id`         | Remove a passkey (refused for the last one)           |
+| `DELETE /api/passkeys/:id`         | Remove a passkey (recent sign-in, not the last one)   |
 
 ## Design notes
 
@@ -129,9 +129,10 @@ works when the passkey lives on the same device, but not when a phone answers a 
 a laptop: the laptop's session knows nothing about which account will answer.
 
 Now the server never decides the account up front for usernameless sign-in. It finds the passkey
-by the **credential ID** in the assertion, takes the account from that passkey, and checks that
-the assertion's **user handle** (when present) matches the account's. Only then does it verify the
-signature. A username sign-in additionally requires that the passkey belongs to the named account.
+by the **credential ID** in the assertion, takes the account from that passkey, and requires the
+assertion's **user handle** to match the account's. Only then does it verify the signature. A
+username sign-in instead requires that the passkey belongs to the named account, and there the user
+handle is optional, as the WebAuthn spec allows.
 
 ### Challenges
 
@@ -139,7 +140,10 @@ Each ceremony gets a random challenge that is stored server-side in a `challenge
 the session and the ceremony type. It is deleted in the same statement that reads it
 (`DELETE … RETURNING`), so it can be used once even if two requests race, and it expires after
 `CHALLENGE_TTL_SECONDS`. Starting a new ceremony replaces the previous challenge. That is what
-lets the autofill ceremony on the sign-in page give way to an explicit button click.
+lets the autofill ceremony on the sign-in page give way to an explicit button click. When an
+autofill attempt fails (an expired challenge on a page left open, or an unknown passkey), the page
+starts a new one after a short pause, at most three times a minute, and it also starts a new one
+when you return to a tab whose request may have expired.
 
 A visitor who is not signed in gets a short-lived anonymous session just to hold the challenge.
 
@@ -151,6 +155,10 @@ A visitor who is not signed in gets a short-lived anonymous session just to hold
   hourly.
 - Signing in always issues a new token and deletes the old session (and its challenges), which
   prevents session fixation.
+- Adding or removing a passkey needs a sign-in from the last 10 minutes. Otherwise the server
+  answers `REAUTH_REQUIRED` and the page asks you to confirm with a passkey, then retries.
+- Removing a passkey signs the account out everywhere except the current session. A session that
+  was stolen and used to add a passkey does not survive the owner removing it.
 - Cookies are `HttpOnly`, `SameSite=Lax` and `Secure`. On `localhost` the `Secure` flag is dropped
   so plain-HTTP development works. Everywhere else the cookie uses the `__Host-` prefix, which the
   browser only accepts when it is `Secure`, host-only and scoped to `/`.
@@ -161,13 +169,18 @@ A visitor who is not signed in gets a short-lived anonymous session just to hold
   one of `EXPECTED_ORIGINS`. `SameSite=Lax` already blocks most cross-site requests, and this
   covers the rest, such as sibling subdomains.
 - **Verification settings**: the RP ID and accepted origins come from config, never from the
-  request. User verification (PIN or biometrics) is required, and new passkeys must be
-  discoverable so they work without a username.
+  request. User verification (PIN or biometrics) is required, and new passkeys are requested as
+  discoverable (`residentKey: required`) so they work without a username.
 - **Counters and backup flags**: the signature counter, backup state and device type are updated
   after every successful sign-in. `@simplewebauthn/server` rejects a counter that goes backwards.
 - **Last passkey**: deleting a passkey counts the account's passkeys inside the `DELETE` itself, so
   two simultaneous deletions cannot remove the final two.
-- **Rate limiting** on every ceremony route, per IP.
+- **Races**: an account and its first passkey are inserted in one batch. If two registrations race
+  past the checks, the unique constraints decide and the loser gets the usual 409.
+- **Stored input**: passkey transports reported by the browser are kept only if they are known
+  values, once each.
+- **Rate limiting** on every ceremony route, per client IP. The IP comes from `X-Forwarded-For` only
+  for the proxies `TRUST_PROXY` names (a hop count or addresses), so a client cannot spoof it.
 - **Errors** carry a stable `code` and a plain message. Stack traces and library messages stay in
   the server log.
 - **Headers** from `@fastify/helmet`, including a same-origin Content Security Policy. The pages
@@ -202,15 +215,20 @@ test. A small client helper keeps cookies and sends the `Origin` header the way 
 The cryptographic checks belong to `@simplewebauthn/server`, so the tests mock its two `verify`
 functions at the module boundary and exercise everything around them:
 
-- challenges that expire, are reused, or come from another session
+- challenges that expire, are replayed in the same session, answered twice at once, or come from
+  another session
 - usernameless sign-in that finds the account by credential ID from a brand-new session
-- user handle and username mismatches
+- missing or mismatched user handles, and username mismatches
 - counter, backup state and last-used updates
 - refusing to delete the last passkey, including two deletions racing
+- requiring a recent sign-in, and ending other sessions when a passkey is removed
+- two registrations racing for one username, and unknown transports
 - session expiry, rotation on sign-in, sign-out, cookie attributes and the same-origin check
-- rate limiting, validation errors and the JSON error format
+- rate limiting (including spoofed `X-Forwarded-For`), config validation, validation errors and the
+  JSON error format
 
 The whole flow, including real WebAuthn verification, was also checked in Chromium with virtual
 authenticators: registering, signing out and back in without a username, adding a security key,
-renaming and removing passkeys, and signing in from a separate browser profile holding only a copy
-of the credential.
+renaming and removing passkeys, signing in from a separate browser profile holding only a copy
+of the credential, confirming with a passkey before adding or removing one on an older session, and
+autofill restarting (within its limit) after an unknown passkey was chosen.
