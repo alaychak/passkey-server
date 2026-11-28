@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { parseBody } from '../errors.ts';
 import type { RegistrationService } from '../registration/registration-service.ts';
 import { authRateLimit } from '../security/rate-limit.ts';
-import { requireSignedIn } from '../sessions/session-plugin.ts';
+import { requireRecentSignIn, requireSignedIn } from '../sessions/session-plugin.ts';
 import { registrationResponseSchema } from '../webauthn/response-schemas.ts';
 import { type PasskeyService, toPasskeySummary } from './passkey-service.ts';
 
@@ -28,7 +28,7 @@ export function registerPasskeyRoutes(
   });
 
   app.post('/api/passkeys/options', limited, async (request) => {
-    const { sessionId, userId } = requireSignedIn(request);
+    const { sessionId, userId } = requireRecentSignIn(request);
     return registration.startPasskeyAddition(sessionId, userId);
   });
 
@@ -47,9 +47,9 @@ export function registerPasskeyRoutes(
   });
 
   app.delete('/api/passkeys/:id', async (request, reply) => {
-    const { userId } = requireSignedIn(request);
+    const { sessionId, userId } = requireRecentSignIn(request);
     const { id } = parseBody(passkeyParams, request.params);
-    await passkeys.remove(userId, id);
+    await passkeys.remove(userId, id, sessionId);
     return reply.status(204).send();
   });
 }
