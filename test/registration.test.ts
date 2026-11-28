@@ -196,6 +196,49 @@ describe('registration challenges', () => {
 });
 
 describe('registration hardening', () => {
+  test('two browsers racing for one username: one gets it, the other a 409', async () => {
+    const first = createClient(testApp.app);
+    const second = createClient(testApp.app);
+    await startRegistration(first);
+    await startRegistration(second);
+    // Hold both verifications until each has started, so both requests reach
+    // the database write at the same moment.
+    let arrived = 0;
+    let releaseBoth = () => {};
+    const bothArrived = new Promise<void>((resolve) => {
+      releaseBoth = resolve;
+    });
+    vi.mocked(verifyRegistrationResponse).mockImplementation(async ({ response }) => {
+      arrived += 1;
+      if (arrived === 2) {
+        releaseBoth();
+      }
+      await bothArrived;
+      return verifiedRegistration({ credentialId: response.id });
+    });
+
+    const results = await Promise.all([verifyAs(first, 'cred-1'), verifyAs(second, 'cred-2')]);
+
+    expect(results.map((result) => result.statusCode).sort()).toEqual([201, 409]);
+    expect(await testApp.db.select().from(users)).toHaveLength(1);
+  });
+
+  test('keeps only known transports, once each', async () => {
+    const client = createClient(testApp.app);
+    await startRegistration(client);
+    vi.mocked(verifyRegistrationResponse).mockResolvedValueOnce(
+      verifiedRegistration({
+        credentialId: 'cred-1',
+        transports: ['usb', 'usb', 'x'.repeat(500), 'internal', 'carrier-pigeon'],
+      }),
+    );
+
+    await verifyAs(client, 'cred-1');
+
+    const [passkey] = await testApp.db.select().from(passkeys);
+    expect(passkey?.transports).toEqual(['usb', 'internal']);
+  });
+
   test('uses a __Host- cookie with Secure, HttpOnly and SameSite=Lax outside localhost', async () => {
     const secureApp = await createTestApp({
       RP_ID: 'example.com',
