@@ -9,13 +9,23 @@ import {
 import { ApiError, api, currentUser } from './api.ts';
 import { getElement } from './dom.ts';
 import { describeError, isAbort, showStatus } from './feedback.ts';
+import { createRearmPolicy } from './rearm-policy.ts';
 
 const form = getElement('#sign-in-form', HTMLFormElement);
 const usernameInput = getElement('#username', HTMLInputElement);
 const submitButton = getElement('#sign-in-button', HTMLButtonElement);
 const status = getElement('#status', HTMLElement);
 
+// A failed autofill request is restarted after a short pause, at most three
+// times a minute. Returning to the tab also restarts a request old enough that
+// its server challenge may have expired (five minutes by default).
+const REARM_DELAY_MS = 1_000;
+const STALE_AUTOFILL_MS = 4 * 60 * 1000;
+const rearmPolicy = createRearmPolicy({ maxAttempts: 3, windowMs: 60_000 });
+
 let autofillSupported = false;
+let autofillStartedAt = 0;
+let modalInProgress = false;
 
 async function signIn(username: string, useBrowserAutofill: boolean): Promise<void> {
   const optionsJSON = await api.post<PublicKeyCredentialRequestOptionsJSON>(
@@ -48,16 +58,36 @@ function startAutofill(): void {
   if (!autofillSupported) {
     return;
   }
+  autofillStartedAt = Date.now();
   signIn('', true).catch((error: unknown) => {
-    if (!isAbort(error)) {
-      showStatus(status, describeError(error), 'error');
+    // An abort means a newer request replaced this one, which is already running.
+    if (isAbort(error)) {
+      return;
+    }
+    showStatus(status, describeError(error), 'error');
+    if (rearmPolicy.allow(Date.now())) {
+      window.setTimeout(() => {
+        // Starting autofill would cancel a sign-in the user started meanwhile.
+        if (!modalInProgress) {
+          startAutofill();
+        }
+      }, REARM_DELAY_MS);
     }
   });
 }
 
+document.addEventListener('visibilitychange', () => {
+  const isStale = Date.now() - autofillStartedAt > STALE_AUTOFILL_MS;
+  if (document.visibilityState === 'visible' && isStale && !modalInProgress) {
+    startAutofill();
+  }
+});
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   submitButton.disabled = true;
+  modalInProgress = true;
+  rearmPolicy.reset();
   showStatus(status, 'Follow the prompt from your browser or device.');
   try {
     await signIn(usernameInput.value.trim(), false);
@@ -67,6 +97,7 @@ form.addEventListener('submit', async (event) => {
       startAutofill();
     }
   } finally {
+    modalInProgress = false;
     submitButton.disabled = false;
   }
 });
