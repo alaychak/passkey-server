@@ -48,4 +48,21 @@ describe('loadConfig', () => {
     expect(String(error)).toMatch(/PORT/);
     expect(String(error)).toMatch(/CHALLENGE_TTL_SECONDS/);
   });
+
+  test('refuses an origin list with no origins in it', () => {
+    expect(() => loadConfig({ EXPECTED_ORIGINS: ' , ' })).toThrow(/at least one origin/);
+  });
+
+  test.each([
+    ['', false],
+    ['false', false],
+    ['1', 1],
+    ['10.0.0.1, 10.0.0.0/8, ::1', ['10.0.0.1', '10.0.0.0/8', '::1']],
+  ])('reads TRUST_PROXY=%j', (value, expected) => {
+    expect(loadConfig({ TRUST_PROXY: value }).trustProxy).toEqual(expected);
+  });
+
+  test.each(['true', '10.0.0.0/33', 'proxy.internal'])('refuses TRUST_PROXY=%j', (value) => {
+    expect(() => loadConfig({ TRUST_PROXY: value })).toThrow(/TRUST_PROXY/);
+  });
 });

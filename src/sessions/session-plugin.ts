@@ -46,7 +46,9 @@ export function createSessionManager(store: SessionStore, options: { secureCooki
     async register(app: FastifyInstance): Promise<void> {
       await app.register(cookie);
       app.decorateRequest('session', null);
-      app.addHook('onRequest', async (request) => {
+      // preHandler runs after the same-origin check and rate limiting, so a
+      // blocked request never costs a session lookup.
+      app.addHook('preHandler', async (request) => {
         const token = request.cookies[cookieName];
         request.session = token ? ((await store.find(token)) ?? null) : null;
       });

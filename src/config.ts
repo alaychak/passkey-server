@@ -1,8 +1,44 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
-const booleanFromEnv = z
-  .enum(['true', 'false', '1', '0'])
-  .transform((value) => value === 'true' || value === '1');
+/**
+ * Which proxies may set X-Forwarded-For, and so decide the client IP that
+ * rate limiting uses. Either a hop count or a list of proxy addresses. There is
+ * deliberately no "trust everything" option: if the port is reachable
+ * directly, anyone could then pick their own IP and dodge the rate limit.
+ */
+const trustProxySchema = z.string().transform((value, context): false | number | string[] => {
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed === 'false' || trimmed === '0') {
+    return false;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  const addresses = trimmed.split(',').map((entry) => entry.trim());
+  const invalid = addresses.filter((entry) => !isAddressOrRange(entry));
+  if (invalid.length > 0) {
+    context.addIssue({
+      code: 'custom',
+      message:
+        'Use the number of proxies in front of the server (for example 1) or a comma-separated list of their IP addresses or CIDR ranges.',
+    });
+    return z.NEVER;
+  }
+  return addresses;
+});
+
+function isAddressOrRange(entry: string): boolean {
+  const [address = '', prefix, ...rest] = entry.split('/');
+  if (rest.length > 0 || isIP(address) === 0) {
+    return false;
+  }
+  if (prefix === undefined) {
+    return true;
+  }
+  const maxPrefix = isIP(address) === 4 ? 32 : 128;
+  return /^\d+$/.test(prefix) && Number(prefix) <= maxPrefix;
+}
 
 const envSchema = z
   .object({
@@ -11,7 +47,7 @@ const envSchema = z
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
-    TRUST_PROXY: booleanFromEnv.default(false),
+    TRUST_PROXY: trustProxySchema.default(false),
     DATABASE_URL: z.string().min(1).default('file:data/passkeys.db'),
     RP_ID: z.string().min(1).default('localhost'),
     RP_NAME: z.string().min(1).default('Passkey Server'),
@@ -25,6 +61,13 @@ const envSchema = z
       .map((origin) => origin.trim())
       .filter(Boolean);
 
+    if (expectedOrigins.length === 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['EXPECTED_ORIGINS'],
+        message: 'List at least one origin, such as https://example.com.',
+      });
+    }
     for (const origin of expectedOrigins) {
       const problem = checkOrigin(origin, env.RP_ID);
       if (problem) {

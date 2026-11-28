@@ -25,10 +25,21 @@ export type AppOptions = {
   publicDir?: string;
 };
 
+/**
+ * Fastify's types take a hop count only as a function: trust the first
+ * N addresses counted from the socket, which are our own proxies.
+ */
+function toTrustProxyOption(trustProxy: Config['trustProxy']) {
+  if (typeof trustProxy === 'number') {
+    return (_address: string, hop: number) => hop < trustProxy;
+  }
+  return trustProxy;
+}
+
 export async function buildApp({ config, db, publicDir }: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.logLevel },
-    trustProxy: config.trustProxy,
+    trustProxy: toTrustProxyOption(config.trustProxy),
   });
 
   const sessionStore = createSessionStore(db, { signedInTtlMs: config.sessionTtlMs });
