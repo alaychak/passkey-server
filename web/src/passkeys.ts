@@ -1,9 +1,11 @@
 import './styles.css';
 import {
   type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+  startAuthentication,
   startRegistration,
 } from '@simplewebauthn/browser';
-import { api, currentUser, type PasskeySummary } from './api.ts';
+import { ApiError, api, currentUser, type PasskeySummary } from './api.ts';
 import { getElement } from './dom.ts';
 import { describeError, showStatus } from './feedback.ts';
 
@@ -13,6 +15,8 @@ const template = getElement('#passkey-template', HTMLTemplateElement);
 const addButton = getElement('#add-passkey', HTMLButtonElement);
 const signOutButton = getElement('#sign-out', HTMLButtonElement);
 const status = getElement('#status', HTMLElement);
+
+let signedInUsername = '';
 
 const TRANSPORT_LABELS: Record<string, string> = {
   internal: 'this device',
@@ -112,11 +116,36 @@ async function refresh(): Promise<void> {
   list.replaceChildren(...passkeys.map((passkey) => renderPasskey(passkey, passkeys.length === 1)));
 }
 
+/** Signs in again with one of this account's passkeys, which starts a fresh session. */
+async function reauthenticate(): Promise<void> {
+  const optionsJSON = await api.post<PublicKeyCredentialRequestOptionsJSON>(
+    '/api/authentication/options',
+    { username: signedInUsername },
+  );
+  const response = await startAuthentication({ optionsJSON });
+  await api.post('/api/authentication/verify', { response });
+}
+
+/**
+ * Runs an action and shows any failure. Adding or removing a passkey needs a
+ * recent sign-in, so when the server asks for one the user confirms with a
+ * passkey and the action is tried once more.
+ */
 async function run(action: () => Promise<void>): Promise<void> {
   try {
     await action();
   } catch (error) {
-    showStatus(status, describeError(error), 'error');
+    if (!(error instanceof ApiError && error.code === 'REAUTH_REQUIRED')) {
+      showStatus(status, describeError(error), 'error');
+      return;
+    }
+    showStatus(status, 'To make this change, first confirm it is you with a passkey.');
+    try {
+      await reauthenticate();
+      await action();
+    } catch (retryError) {
+      showStatus(status, describeError(retryError), 'error');
+    }
   }
 }
 
@@ -147,6 +176,7 @@ async function init(): Promise<void> {
     window.location.replace('/');
     return;
   }
+  signedInUsername = user.username;
   greeting.textContent = `Signed in as ${user.displayName} (${user.username})`;
   await refresh();
 }
